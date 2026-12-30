@@ -138,6 +138,8 @@ int main(int argc, char *argv[]) {
 		printf("\n");
 		tot += buffer_len;
 	}
+
+	fclose(fp);
 }
 
 char *hex_color(unsigned char thing) {
