@@ -9,59 +9,7 @@
 
 char *SELF = NULL;
 
-char *hex_color(unsigned char thing) {
-	if (thing == 0x00) {
-		return TRUECOLOR(100, 100, 100);
-	}
-
-	if (thing == 0xff) {
-		return TRUECOLOR(255, 255, 255);
-	}
-	static char color[32];
-	unsigned char high = thing >> 4;
-
-	double saturation = 0.7;
-	double lightness = 0.7;
-	double h = high * 360.0 / 16.0;
-
-	double c = (1.0 - fabs(2.0 * lightness - 1.0)) * saturation;
-	double x = c * (1.0 - fabs(fmod(h / 60.0, 2.0) - 1.0));
-	double m = lightness - c / 2.0;
-
-	double r = 0, g = 0, b = 0;
-
-	switch ((int)(h / 60.0)) {
-	case 0:
-		r = c;
-		g = x;
-		break;
-	case 1:
-		r = x;
-		g = c;
-		break;
-	case 2:
-		g = c;
-		b = x;
-		break;
-	case 3:
-		g = x;
-		b = c;
-		break;
-	case 4:
-		r = x;
-		b = c;
-		break;
-	case 5:
-		r = c;
-		b = x;
-		break;
-	}
-
-	snprintf(color, sizeof color, "\033[38;2;%d;%d;%dm", (int)((r + m) * 255),
-			 (int)((g + m) * 255), (int)((b + m) * 255));
-
-	return color;
-}
+char *hex_color(unsigned char thing);
 
 int main(int argc, char *argv[]) {
 	SELF = argv[0];
@@ -166,9 +114,9 @@ int main(int argc, char *argv[]) {
 				int is_lowal = buffer[i] >= 'a' && buffer[i] <= 'z';
 				int is_highal = buffer[i] >= 'A' && buffer[i] <= 'Z';
 				int is_number = buffer[i] >= '0' && buffer[i] <= '9';
-				int is_symb = (buffer[i] >= 0x5b && buffer[i] <= 0x60) ||
-							  (buffer[i] >= 0x7b && buffer[i] <= 0x7e) ||
-							  (buffer[i] >= 0x20 && buffer[i] <= 0x47);
+				int is_symb = (buffer[i] >= 0x20 && buffer[i] <= 0x47) ||
+							  (buffer[i] >= 0x5b && buffer[i] <= 0x60) ||
+							  (buffer[i] >= 0x7b && buffer[i] <= 0x7e);
 
 				if (is_lowal || is_highal || is_number) {
 					color = TRUECOLOR(255, 100, 100);
@@ -190,4 +138,59 @@ int main(int argc, char *argv[]) {
 		printf("\n");
 		tot += buffer_len;
 	}
+}
+
+char *hex_color(unsigned char thing) {
+	if (thing == 0x00) {
+		return TRUECOLOR(100, 100, 100);
+	}
+
+	if (thing == 0xff) {
+		return TRUECOLOR(255, 255, 255);
+	}
+
+	static char color[32];
+	unsigned char high = thing >> 4;
+
+	double saturation = 0.7;
+	double lightness = 0.7;
+	double h = high * 360.0 / 16.0;
+
+	double c = (1.0 - fabs(2.0 * lightness - 1.0)) * saturation;
+	double x = c * (1.0 - fabs(fmod(h / 60.0, 2.0) - 1.0));
+	double m = lightness - c / 2.0;
+
+	double r = 0, g = 0, b = 0;
+
+	switch ((int)(h / 60.0)) {
+	case 0:
+		r = c;
+		g = x;
+		break;
+	case 1:
+		r = x;
+		g = c;
+		break;
+	case 2:
+		g = c;
+		b = x;
+		break;
+	case 3:
+		g = x;
+		b = c;
+		break;
+	case 4:
+		r = x;
+		b = c;
+		break;
+	case 5:
+		r = c;
+		b = x;
+		break;
+	}
+
+	snprintf(color, sizeof color, "\033[38;2;%d;%d;%dm", (int)((r + m) * 255),
+			 (int)((g + m) * 255), (int)((b + m) * 255));
+
+	return color;
 }
