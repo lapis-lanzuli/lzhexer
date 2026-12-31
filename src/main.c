@@ -165,6 +165,8 @@ int main(int argc, char *argv[]) {
 						case 'D':
 							if (offset > display_rows - 1) {
 								offset -= display_rows;
+							} else {
+								offset = 0;
 							}
 							break;
 						case 'B':
