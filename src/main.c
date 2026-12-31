@@ -1,8 +1,14 @@
 #include <getopt.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/types.h>
+#include <term.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include "meta.h"
 #include "styles.h"
@@ -10,6 +16,53 @@
 char *SELF = NULL;
 
 char *hex_color(unsigned char thing);
+int display_hex(FILE *fp, size_t start, size_t end, size_t hstart, size_t hend);
+void clearscreen(void) {
+	fprintf(stdout, "\033[2J\033[H");
+	fflush(stdout);
+}
+
+void enable_mode(struct termios *oldt, struct termios *newt) {
+	tcgetattr(STDIN_FILENO, oldt);
+	*newt = *oldt;
+	newt->c_lflag &= ~(ICANON);
+
+	newt->c_cc[VMIN] = 1;
+	newt->c_cc[VTIME] = 0;
+
+	tcsetattr(STDIN_FILENO, TCSANOW, newt);
+}
+void disable_mode(struct termios *oldt) {
+	tcsetattr(STDIN_FILENO, TCSANOW, oldt);
+}
+
+volatile sig_atomic_t shitty = 0;
+
+void stophandler(int sig) {
+	(void)sig;
+	shitty = 1;
+}
+
+void enable_stophandler(void) {
+	struct sigaction sa = {0};
+
+	sa.sa_handler = stophandler;
+	sa.sa_flags = 0;
+	sigemptyset(&sa.sa_mask);
+
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+}
+
+void disable_stophandler(void) {
+	struct sigaction sa = {0};
+
+	sa.sa_handler = SIG_DFL;
+	sigemptyset(&sa.sa_mask);
+
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+}
 
 int main(int argc, char *argv[]) {
 	SELF = argv[0];
@@ -45,26 +98,165 @@ int main(int argc, char *argv[]) {
 		exit(EXIT_FAILURE);
 	}
 
+	struct winsize ws;
+	ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws);
+	size_t LINES = ws.ws_row;
+
+	struct termios oldt, newt;
+	int shitter = 0;
+	size_t offset = 0;
+
+	int abort = 0;
+	int insert_mode = 0;
+
+	char c;
+	char input[1024];
+
+	size_t hstart = 0;
+	size_t hend = 0;
+
+	enable_stophandler();
+
+	// fuck you shitter
+	while (shitter == shitty) {
+		clearscreen();
+		int res = display_hex(fp, 0 + offset, LINES - 3 + offset, hstart, hend);
+		hstart = 0;
+		hend = 0;
+
+		if (res) {
+			printf("display_hex failed with error code %d", res);
+			fflush(stdout);
+			break;
+		}
+
+		if (!insert_mode) {
+			enable_mode(&oldt, &newt);
+
+			printf(": ");
+			fflush(stdout);
+
+			if (read(STDIN_FILENO, &c, 1) > 0) {
+				if (c != 27) {
+					switch (c) {
+					case 'q': {
+						abort = 1;
+						break;
+					}
+					case 'i': {
+						insert_mode = 1;
+					}
+					}
+				} else if (read(STDIN_FILENO, &c, 1) > 0 && c == '[') {
+					if (read(STDIN_FILENO, &c, 1) > 0) {
+						switch (c) {
+						case 'A':
+						case 'D':
+							if (offset > 0) {
+								offset--;
+							}
+							break;
+
+						case 'B':
+						case 'C':
+							offset++;
+							break;
+						}
+					}
+				}
+			}
+		} else {
+			printf("> ");
+			fflush(stdout);
+
+			if (fgets(input, sizeof(input), stdin) != NULL) {
+				input[strcspn(input, "\n")] = '\0';
+
+				if (strncmp(input, "goto ", 5) == 0) {
+					char *argument = input + 5;
+					char *end;
+
+					unsigned long value = strtoul(argument, &end, 16);
+
+					if (end == argument || *end != '\0') {
+						printf("invalid hexadecimal input\n");
+					} else {
+						offset = value / 16;
+					}
+
+					hstart = value;
+					hend = value + 1;
+				} else if (strncmp(input, "gotor ", 6) == 0) {
+					char *argument = input + 6;
+					char *end;
+
+					unsigned long value = strtoul(argument, &end, 16);
+
+					if (end == argument || *end != '\0') {
+						printf("invalid hexadecimal input\n");
+					} else {
+						offset = value;
+					}
+					hstart = (value) * 16;
+					hend = (value + 1) * 16;
+				} else if (strncmp(input, "exit", 4) == 0 ||
+						   strncmp(input, "quit", 4) == 0) {
+					insert_mode = 0;
+				}
+			}
+		}
+
+		disable_mode(&oldt);
+
+		if (abort) {
+			break;
+		}
+	}
+
+	disable_mode(&oldt);
+	fclose(fp);
+
+	printf("\nbye!\n");
+}
+
+int display_hex(FILE *fp, size_t start, size_t end, size_t hstart,
+				size_t hend) {
 	unsigned char buffer[16];
 	size_t buffer_len = sizeof(buffer);
-	unsigned int tot = 0;
+	size_t tot = start * 16;
 
 	printf("%s          00 01 02 03  04 05 06 07  08 09 0a 0b  0c 0d 0e 0f  "
 		   "decoded string%s\n",
 		   S_DIM, RESET);
 
-	while (1) {
-		size_t bytes_read = fread(buffer, 1, buffer_len, fp);
+	size_t cur = start * 16;
 
-		if (bytes_read == 0) {
-			break;
+	while (1) {
+		if (cur / 16 >= end) {
+			return 0;
 		}
 
-		printf("%s%08x%s  ", S_DIM, tot, RESET);
+		int res = fseeko(fp, cur, SEEK_SET);
+		if (res != 0) {
+			return -1;
+		}
+
+		size_t bytes_read = fread(buffer, 1, buffer_len, fp);
+		if (bytes_read == 0) {
+			return 0;
+		}
+
+		printf("%s%08zx%s  ", S_DIM, tot, RESET);
 
 		for (size_t i = 0; i < bytes_read; i++) {
-			printf("%s%02x%s ", hex_color(buffer[i]), buffer[i], RESET);
+			if (hstart != hend && (i + tot >= hstart && i + tot < hend)) {
+				printf("%s%s%s", B_TRUECOLOR(50, 50, 50), S_BOLD,
+					   TRUECOLOR(255, 255, 255));
+			} else {
+				printf("%s", hex_color(buffer[i]));
+			}
 
+			printf("%02x%s ", buffer[i], RESET);
 			if ((i + 1) % 4 == 0) {
 				printf(" ");
 			}
@@ -137,9 +329,10 @@ int main(int argc, char *argv[]) {
 
 		printf("\n");
 		tot += buffer_len;
+		cur += 16;
 	}
 
-	fclose(fp);
+	return 0;
 }
 
 char *hex_color(unsigned char thing) {

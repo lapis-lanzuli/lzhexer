@@ -42,5 +42,6 @@
 #define B_RESET "\033[49m"
 
 #define TRUECOLOR(r, g, b) "\033[38;2;" #r ";" #g ";" #b "m"
+#define B_TRUECOLOR(r, g, b) "\033[48;2;" #r ";" #g ";" #b "m"
 
 #endif
