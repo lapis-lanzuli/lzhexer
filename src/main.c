@@ -98,10 +98,6 @@ int main(int argc, char *argv[]) {
 		exit(EXIT_FAILURE);
 	}
 
-	struct winsize ws;
-	ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws);
-	size_t LINES = ws.ws_row;
-
 	struct termios oldt, newt;
 	int shitter = 0;
 	size_t offset = 0;
@@ -115,12 +111,23 @@ int main(int argc, char *argv[]) {
 	size_t hstart = 0;
 	size_t hend = 0;
 
+	size_t display_rows;
+	struct winsize ws;
+	size_t LINES;
+
 	enable_stophandler();
 
 	// fuck you shitter
 	while (shitter == shitty) {
+		ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws);
+		LINES = ws.ws_row;
+		display_rows = LINES - 3;
+
 		clearscreen();
-		int res = display_hex(fp, 0 + offset, LINES - 3 + offset, hstart, hend);
+
+		int res =
+			display_hex(fp, 0 + offset, display_rows + offset, hstart, hend);
+
 		hstart = 0;
 		hend = 0;
 
@@ -151,15 +158,20 @@ int main(int argc, char *argv[]) {
 					if (read(STDIN_FILENO, &c, 1) > 0) {
 						switch (c) {
 						case 'A':
-						case 'D':
 							if (offset > 0) {
 								offset--;
 							}
 							break;
-
+						case 'D':
+							if (offset > display_rows - 1) {
+								offset -= display_rows;
+							}
+							break;
 						case 'B':
-						case 'C':
 							offset++;
+							break;
+						case 'C':
+							offset += display_rows;
 							break;
 						}
 					}
