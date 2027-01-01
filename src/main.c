@@ -1,4 +1,3 @@
-#include <getopt.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -10,15 +9,12 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "main.h"
 #include "meta.h"
 #include "styles.h"
 
 char *SELF = NULL;
 
-char *hex_color(unsigned char thing);
-
-int display_hex(FILE *fp, size_t offset, size_t rows, size_t hstart,
-				size_t hend, size_t cols);
 void clearscreen(void) {
 	fprintf(stdout, "\033[2J\033[H");
 	fflush(stdout);
@@ -201,6 +197,7 @@ int main(int argc, char *argv[]) {
 
 		free(path);
 		path = NULL;
+		fclose(fp);
 
 		exit(EXIT_SUCCESS);
 	}
@@ -220,7 +217,7 @@ int main(int argc, char *argv[]) {
 		hend = 0;
 
 		if (res) {
-			printf("%s: display_hex failed with error code %d", SELF, res);
+			printf("%s: display_hex failed with error code %d\n", SELF, res);
 			fflush(stdout);
 
 			disable_mode(&oldt);
@@ -284,9 +281,9 @@ int main(int argc, char *argv[]) {
 					char *argument = input + 5;
 					char *end;
 
-					unsigned long value = strtoul(argument, &end, 16);
+					long long value = strtoll(argument, &end, 16);
 
-					if (end == argument || *end != '\0') {
+					if (end == argument || *end != '\0' || *end < 0ll) {
 						printf("invalid hexadecimal input\n");
 					} else {
 						offsetL = value / cols;
@@ -298,9 +295,9 @@ int main(int argc, char *argv[]) {
 					char *argument = input + 6;
 					char *end;
 
-					unsigned long value = strtoul(argument, &end, 16);
+					long long value = strtoll(argument, &end, 16);
 
-					if (end == argument || *end != '\0') {
+					if (end == argument || *end != '\0' || *end < 0ll) {
 						printf("invalid hexadecimal input\n");
 					} else {
 						offsetL = value;
@@ -322,12 +319,12 @@ int main(int argc, char *argv[]) {
 	}
 
 	disable_mode(&oldt);
-	fclose(fp);
 
 	free(path);
 	path = NULL;
 
 	printf("\nbye!\n");
+	fclose(fp);
 }
 
 int display_hex(FILE *fp, size_t offsetL, size_t amountL, size_t hstart,
@@ -336,7 +333,7 @@ int display_hex(FILE *fp, size_t offsetL, size_t amountL, size_t hstart,
 	size_t current = offsetL * cols;
 	size_t displayed_rows = 0;
 
-	printf("%s          ", S_DIM);
+	printf("%s            ", S_DIM);
 
 	for (size_t i = 0; i < cols; i++) {
 		printf("%02zx ", i);
@@ -347,33 +344,52 @@ int display_hex(FILE *fp, size_t offsetL, size_t amountL, size_t hstart,
 
 	printf("decoded string%s\n", RESET);
 
+	int res;
+	size_t bytes_read;
+
+	int is_enabled;
+	int is_min;
+	int is_max;
+
 	while (1) {
 		if (displayed_rows > amountL) {
 			return 0;
 		}
 
-		int res = fseeko(fp, current, SEEK_SET);
+		res = fseeko(fp, current, SEEK_SET);
 		if (res != 0) {
 			return -1;
 		}
 
-		size_t bytes_read = fread(buffer, 1, cols, fp);
+		bytes_read = fread(buffer, 1, cols, fp);
+
 		if (bytes_read == 0) {
-			return 0;
+			if (amountL != (size_t)-1) {
+				printf("%s0x%08zx%s\n", S_DIM, current, RESET);
+				current += cols;
+				displayed_rows++;
+				continue;
+			} else {
+				return 0;
+			}
 		}
 
-		printf("%s%08zx%s  ", S_DIM, current, RESET);
+		printf("%s0x%08zx%s  ", S_DIM, current, RESET);
 
 		for (size_t i = 0; i < bytes_read; i++) {
-			if (hstart != hend &&
-				(i + current >= hstart && i + current < hend)) {
+			is_enabled = hstart != hend;
+			is_min = i + current >= hstart;
+			is_max = i + current < hend;
+
+			if (is_enabled && (is_min && is_max)) {
 				printf("%s%s%s", B_TRUECOLOR(50, 50, 50), S_BOLD,
 					   TRUECOLOR(255, 255, 255));
 			} else {
-				printf("%s", hex_color(buffer[i]));
+				printf("%s", color_hex(buffer[i]));
 			}
 
 			printf("%02x%s ", buffer[i], RESET);
+
 			if ((i + 1) % 4 == 0) {
 				printf(" ");
 			}
@@ -391,57 +407,9 @@ int display_hex(FILE *fp, size_t offsetL, size_t amountL, size_t hstart,
 		}
 
 		for (size_t i = 0; i < bytes_read; i++) {
-			char *color = S_DIM;
-			char output[4] = {(char)buffer[i], '\0'};
+			Character character = color_char(buffer[i]);
 
-			switch (buffer[i]) {
-			case 0x00:
-				color = TRUECOLOR(50, 50, 50);
-				strcpy(output, "⋄");
-				break;
-			case 0x09:
-				color = TRUECOLOR(150, 150, 150);
-				strcpy(output, "t");
-				break;
-			case 0x0A:
-				color = TRUECOLOR(150, 150, 150);
-				strcpy(output, "n");
-				break;
-			case 0x0D:
-				color = TRUECOLOR(150, 150, 150);
-				strcpy(output, "r");
-				break;
-			case 0x7f:
-				color = TRUECOLOR(100, 200, 100);
-				strcpy(output, "◆");
-				break;
-			case 0xff:
-				color = TRUECOLOR(255, 255, 255);
-				strcpy(output, "◆");
-				break;
-			default:
-				int is_lowal = buffer[i] >= 'a' && buffer[i] <= 'z';
-				int is_highal = buffer[i] >= 'A' && buffer[i] <= 'Z';
-				int is_number = buffer[i] >= '0' && buffer[i] <= '9';
-				int is_symb = (buffer[i] >= 0x20 && buffer[i] <= 0x47) ||
-							  (buffer[i] >= 0x5b && buffer[i] <= 0x60) ||
-							  (buffer[i] >= 0x7b && buffer[i] <= 0x7e);
-
-				if (is_lowal || is_highal || is_number) {
-					color = TRUECOLOR(255, 100, 100);
-				} else if (is_symb) {
-					color = TRUECOLOR(255, 150, 100);
-				} else if (buffer[i] >= 0x80) {
-					color = TRUECOLOR(100, 200, 200);
-					strcpy(output, "◇");
-				} else {
-					color = TRUECOLOR(100, 200, 100);
-					strcpy(output, "◆");
-				}
-				break;
-			}
-
-			printf("%s%s%s", color, output, RESET);
+			printf("%s%s%s", character.color, character.output, RESET);
 		}
 
 		printf("\n");
@@ -452,17 +420,17 @@ int display_hex(FILE *fp, size_t offsetL, size_t amountL, size_t hstart,
 	return 0;
 }
 
-char *hex_color(unsigned char thing) {
-	if (thing == 0x00) {
+char *color_hex(unsigned char hex) {
+	if (hex == 0x00) {
 		return TRUECOLOR(100, 100, 100);
 	}
 
-	if (thing == 0xff) {
+	if (hex == 0xff) {
 		return TRUECOLOR(255, 255, 255);
 	}
 
 	static char color[32];
-	unsigned char high = thing >> 4;
+	unsigned char high = hex >> 4;
 
 	double saturation = 0.7;
 	double lightness = 0.7;
@@ -505,4 +473,60 @@ char *hex_color(unsigned char thing) {
 			 (int)((g + m) * 255), (int)((b + m) * 255));
 
 	return color;
+}
+
+Character color_char(unsigned char character) {
+	char *color = S_DIM;
+	char output[4] = {(char)character, '\0'};
+
+	switch (character) {
+	case 0x00:
+		color = TRUECOLOR(50, 50, 50);
+		strcpy(output, "⋄");
+		break;
+	case 0x09:
+		color = TRUECOLOR(150, 150, 150);
+		strcpy(output, "t");
+		break;
+	case 0x0A:
+		color = TRUECOLOR(150, 150, 150);
+		strcpy(output, "n");
+		break;
+	case 0x0D:
+		color = TRUECOLOR(150, 150, 150);
+		strcpy(output, "r");
+		break;
+	case 0x7f:
+		color = TRUECOLOR(100, 200, 100);
+		strcpy(output, "◆");
+		break;
+	case 0xff:
+		color = TRUECOLOR(255, 255, 255);
+		strcpy(output, "◆");
+		break;
+	default:
+		int is_lowal = character >= 'a' && character <= 'z';
+		int is_highal = character >= 'A' && character <= 'Z';
+		int is_number = character >= '0' && character <= '9';
+		int is_symb = (character >= 0x20 && character <= 0x47) ||
+					  (character >= 0x5b && character <= 0x60) ||
+					  (character >= 0x7b && character <= 0x7e);
+
+		if (is_lowal || is_highal || is_number) {
+			color = TRUECOLOR(255, 100, 100);
+		} else if (is_symb) {
+			color = TRUECOLOR(255, 150, 100);
+		} else if (character >= 0x80) {
+			color = TRUECOLOR(100, 200, 200);
+			strcpy(output, "◇");
+		} else {
+			color = TRUECOLOR(100, 200, 100);
+			strcpy(output, "◆");
+		}
+		break;
+	}
+
+	Character result = {.output = output, .color = color};
+
+	return result;
 }
