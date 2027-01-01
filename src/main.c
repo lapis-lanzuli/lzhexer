@@ -16,7 +16,9 @@
 char *SELF = NULL;
 
 char *hex_color(unsigned char thing);
-int display_hex(FILE *fp, size_t start, size_t end, size_t hstart, size_t hend);
+
+int display_hex(FILE *fp, size_t offset, size_t rows, size_t hstart,
+				size_t hend, size_t cols);
 void clearscreen(void) {
 	fprintf(stdout, "\033[2J\033[H");
 	fflush(stdout);
@@ -36,11 +38,11 @@ void disable_mode(struct termios *oldt) {
 	tcsetattr(STDIN_FILENO, TCSANOW, oldt);
 }
 
-volatile sig_atomic_t shitty = 0;
+volatile sig_atomic_t running = 1;
 
 void stophandler(int sig) {
 	(void)sig;
-	shitty = 1;
+	running = 0;
 }
 
 void enable_stophandler(void) {
@@ -67,40 +69,118 @@ void disable_stophandler(void) {
 int main(int argc, char *argv[]) {
 	SELF = argv[0];
 
+	char *path = malloc(4096 + 1);
+	if (path == NULL) {
+		printf("%s: malloc failed :c\ntry running it again?\n", SELF);
+
+		exit(EXIT_FAILURE);
+	}
+
 	printf("lzhexer %s\n", VERSION);
 	printf("(c) Lapis Lanzuli 2027\n\n");
 
-	if (argc != 2) {
-		printf("%s: missing arguments, use -h/--help for more details\n", SELF);
-		exit(EXIT_FAILURE);
-	}
+	int DUMP = 0;
+	size_t cols = 16;
 
-	char *flags[] = {"-v",	  "-version",	  "--version", "-i",
-					 "-info", "-information", "--info",	   "--information",
-					 "-h",	  "-help",		  "--help"};
+	int interpret_flags = 1;
 
-	for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
-		if (strcmp(argv[1], flags[i]) == 0) {
-			printf("usage: %s [-v/-i/-h] file\n", SELF);
-			exit(EXIT_SUCCESS);
+	for (size_t i = 1; i < (size_t)argc; i++) {
+		if (strcmp(argv[i], "--") == 0) {
+			interpret_flags = 0;
+			continue;
+		}
+
+		if (strncmp(argv[i], "-", 1) == 0 && interpret_flags) {
+			if (strcmp(argv[i], "-v") == 0) {
+				free(path);
+				path = NULL;
+
+				exit(EXIT_SUCCESS);
+			} else if (strcmp(argv[i], "-i") == 0 ||
+					   strcmp(argv[i], "-h") == 0) {
+				printf("usage: %s {[-v/-i/-h]} [-d/-C=%%zu] target\n"
+					   "\n"
+					   "-v\n"
+					   "\tprints the version and quit\n"
+					   "\n"
+					   "-i/-h\n"
+					   "\tprints this message and quit\n"
+					   "\n"
+					   "-d\n"
+					   "\tdumps hex data instead of showing the interactive "
+					   "editor\n"
+					   "\n"
+					   "-C=%%zu\n"
+					   "\tsets column count in hex data (default=16)\n"
+					   "\tmust be a multiple of 4\n"
+
+					   ,
+
+					   SELF);
+
+				free(path);
+				path = NULL;
+
+				exit(EXIT_SUCCESS);
+			} else if (strcmp(argv[i], "-d") == 0) {
+				DUMP = 1;
+			} else if (strncmp(argv[i], "-C", 2) == 0) {
+				int res = sscanf(argv[i], "-C=%zu", &cols);
+
+				if (res != 1) {
+					printf("%s: failed to set column count\n", SELF);
+
+					free(path);
+					path = NULL;
+
+					exit(EXIT_FAILURE);
+				}
+
+				if (cols % 4 != 0) {
+					printf("%s: column count must be a multiple of 4\n", SELF);
+
+					free(path);
+					path = NULL;
+
+					exit(EXIT_FAILURE);
+				}
+			} else {
+				printf("%s: failed to parse unknown flag: '%s'\n", SELF,
+					   argv[i]);
+
+				free(path);
+				path = NULL;
+
+				exit(EXIT_FAILURE);
+			}
+		} else {
+			memcpy(path, argv[i], strlen(argv[i]));
 		}
 	}
 
-	if (strncmp(&argv[1][0], "-", 1) == 0) {
-		printf("%s: unknown flag: '%s'", SELF, argv[1]);
+	if (path[0] == '\0') {
+		printf("%s: no target provided, what should i do?\n", SELF);
+
+		free(path);
+		path = NULL;
+
 		exit(EXIT_FAILURE);
 	}
 
-	FILE *fp = fopen(argv[1], "rb");
+	FILE *fp = fopen(path, "rb");
 
 	if (fp == NULL) {
-		perror(argv[1]);
+		printf("%s: failed to open target, refer to the error below.\n", SELF);
+		perror(path);
+
+		free(path);
+		path = NULL;
+
 		exit(EXIT_FAILURE);
 	}
 
 	struct termios oldt, newt;
-	int shitter = 0;
-	size_t offset = 0;
+	size_t offsetL = 0;
 
 	int abort = 0;
 	int insert_mode = 0;
@@ -111,30 +191,44 @@ int main(int argc, char *argv[]) {
 	size_t hstart = 0;
 	size_t hend = 0;
 
-	size_t display_rows;
+	size_t rowsL;
 	struct winsize ws;
 	size_t LINES;
 
+	if (DUMP) {
+		// lmao i """accidentally""" implemented -1
+		display_hex(fp, 0, -1, hstart, hend, cols);
+
+		free(path);
+		path = NULL;
+
+		exit(EXIT_SUCCESS);
+	}
+
 	enable_stophandler();
 
-	// fuck you shitter
-	while (shitter == shitty) {
+	while (running) {
 		ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws);
 		LINES = ws.ws_row;
-		display_rows = LINES - 3;
+		rowsL = LINES - 3;
 
 		clearscreen();
 
-		int res =
-			display_hex(fp, 0 + offset, display_rows + offset, hstart, hend);
+		int res = display_hex(fp, offsetL, rowsL, hstart, hend, cols);
 
 		hstart = 0;
 		hend = 0;
 
 		if (res) {
-			printf("display_hex failed with error code %d", res);
+			printf("%s: display_hex failed with error code %d", SELF, res);
 			fflush(stdout);
-			break;
+
+			disable_mode(&oldt);
+
+			free(path);
+			path = NULL;
+
+			exit(EXIT_FAILURE);
 		}
 
 		if (!insert_mode) {
@@ -158,22 +252,22 @@ int main(int argc, char *argv[]) {
 					if (read(STDIN_FILENO, &c, 1) > 0) {
 						switch (c) {
 						case 'A':
-							if (offset > 0) {
-								offset--;
+							if (offsetL > 0) {
+								offsetL--;
 							}
 							break;
 						case 'D':
-							if (offset > display_rows - 1) {
-								offset -= display_rows;
+							if (offsetL > rowsL - 1) {
+								offsetL -= rowsL;
 							} else {
-								offset = 0;
+								offsetL = 0;
 							}
 							break;
 						case 'B':
-							offset++;
+							offsetL++;
 							break;
 						case 'C':
-							offset += display_rows;
+							offsetL += rowsL;
 							break;
 						}
 					}
@@ -195,7 +289,7 @@ int main(int argc, char *argv[]) {
 					if (end == argument || *end != '\0') {
 						printf("invalid hexadecimal input\n");
 					} else {
-						offset = value / 16;
+						offsetL = value / cols;
 					}
 
 					hstart = value;
@@ -209,10 +303,10 @@ int main(int argc, char *argv[]) {
 					if (end == argument || *end != '\0') {
 						printf("invalid hexadecimal input\n");
 					} else {
-						offset = value;
+						offsetL = value;
 					}
-					hstart = (value) * 16;
-					hend = (value + 1) * 16;
+					hstart = (value * cols);
+					hend = (value + 1) * cols;
 				} else if (strncmp(input, "exit", 4) == 0 ||
 						   strncmp(input, "quit", 4) == 0) {
 					insert_mode = 0;
@@ -230,40 +324,49 @@ int main(int argc, char *argv[]) {
 	disable_mode(&oldt);
 	fclose(fp);
 
+	free(path);
+	path = NULL;
+
 	printf("\nbye!\n");
 }
 
-int display_hex(FILE *fp, size_t start, size_t end, size_t hstart,
-				size_t hend) {
-	unsigned char buffer[16];
-	size_t buffer_len = sizeof(buffer);
-	size_t tot = start * 16;
+int display_hex(FILE *fp, size_t offsetL, size_t amountL, size_t hstart,
+				size_t hend, size_t cols) {
+	unsigned char buffer[cols];
+	size_t current = offsetL * cols;
+	size_t displayed_rows = 0;
 
-	printf("%s          00 01 02 03  04 05 06 07  08 09 0a 0b  0c 0d 0e 0f  "
-		   "decoded string%s\n",
-		   S_DIM, RESET);
+	printf("%s          ", S_DIM);
 
-	size_t cur = start * 16;
+	for (size_t i = 0; i < cols; i++) {
+		printf("%02zx ", i);
+		if ((i + 1) % 4 == 0) {
+			printf(" ");
+		}
+	}
+
+	printf("decoded string%s\n", RESET);
 
 	while (1) {
-		if (cur / 16 >= end) {
+		if (displayed_rows > amountL) {
 			return 0;
 		}
 
-		int res = fseeko(fp, cur, SEEK_SET);
+		int res = fseeko(fp, current, SEEK_SET);
 		if (res != 0) {
 			return -1;
 		}
 
-		size_t bytes_read = fread(buffer, 1, buffer_len, fp);
+		size_t bytes_read = fread(buffer, 1, cols, fp);
 		if (bytes_read == 0) {
 			return 0;
 		}
 
-		printf("%s%08zx%s  ", S_DIM, tot, RESET);
+		printf("%s%08zx%s  ", S_DIM, current, RESET);
 
 		for (size_t i = 0; i < bytes_read; i++) {
-			if (hstart != hend && (i + tot >= hstart && i + tot < hend)) {
+			if (hstart != hend &&
+				(i + current >= hstart && i + current < hend)) {
 				printf("%s%s%s", B_TRUECOLOR(50, 50, 50), S_BOLD,
 					   TRUECOLOR(255, 255, 255));
 			} else {
@@ -276,8 +379,8 @@ int display_hex(FILE *fp, size_t start, size_t end, size_t hstart,
 			}
 		}
 
-		if (bytes_read < buffer_len) {
-			size_t missing = buffer_len - bytes_read;
+		if (bytes_read < cols) {
+			size_t missing = cols - bytes_read;
 
 			for (size_t i = 0; i < missing; i++) {
 				printf("   ");
@@ -342,8 +445,8 @@ int display_hex(FILE *fp, size_t start, size_t end, size_t hstart,
 		}
 
 		printf("\n");
-		tot += buffer_len;
-		cur += 16;
+		current += cols;
+		displayed_rows++;
 	}
 
 	return 0;

@@ -17,3 +17,8 @@ make
 
 ./lzhexer
 ```
+
+## requirements
+
+- a POSIX-compliant operating system, preferably a Unix-like one.
+- `make`.
